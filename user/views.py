@@ -226,7 +226,7 @@ class CartItemDetailView(APIView):
         return Response(
             {
                 "success": True,
-                "message": "Item removed from cart.",
+                "message": "Item removed from cart",
                 "data": None,
             }
         )
@@ -238,9 +238,10 @@ class WishlistView(APIView):
     def get(self, request):
         wishlist, _ = Wishlist.objects.get_or_create(user=request.user)
 
-        wishlist = Wishlist.objects.prefetch_related("items__product").get(
-            pk=wishlist.pk
-        )
+        wishlist = Wishlist.objects.prefetch_related(
+            "items__variant__product__images",
+            "items__variant__product__category",
+        ).get(pk=wishlist.pk)
 
         return Response(
             {
@@ -253,34 +254,42 @@ class WishlistView(APIView):
             }
         )
 
+    
     def post(self, request):
-        serializer = WishlistAddSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+        serializer = WishlistAddSerializer(
+            data=request.data,
+            context={"request": request},
+        )
 
-        product = serializer.context["product"]
+        if not serializer.is_valid():
+            return api_result(
+                False,
+                "Invalid wishlist item.",
+                serializer.errors,
+                status.HTTP_400_BAD_REQUEST,
+            )
 
-        wishlist, _ = Wishlist.objects.get_or_create(user=request.user)
+        variant = serializer.context["variant"]
 
-        item, created = WishlistItem.objects.get_or_create(
+        wishlist, _ = Wishlist.objects.get_or_create(
+            user=request.user
+        )
+
+        wishlist_item, created = WishlistItem.objects.get_or_create(
             wishlist=wishlist,
-            product=product,
+            variant=variant,
         )
 
-        return Response(
-            {
-                "success": True,
-                "message": (
-                    "Product added to wishlist."
-                    if created
-                    else "Product is already in your wishlist."
-                ),
-                "data": WishlistItemSerializer(
-                    item,
-                    context={"request": request},
-                ).data,
-            },
-            status=(status.HTTP_201_CREATED if created else status.HTTP_200_OK),
+        return api_result(
+            True,
+            "Added to wishlist" if created else "Already in wishlist",
+            WishlistItemSerializer(
+                wishlist_item,
+                context={"request": request},
+            ).data,
+            status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
+
 
 
 class WishlistItemDetailView(APIView):
@@ -297,7 +306,7 @@ class WishlistItemDetailView(APIView):
         return Response(
             {
                 "success": True,
-                "message": "Product removed from wishlist.",
+                "message": "Product removed from wishlist",
                 "data": None,
             }
         )

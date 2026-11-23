@@ -71,8 +71,8 @@ class WishlistItem(models.Model):
         on_delete=models.CASCADE,
         related_name="items",
     )
-    product = models.ForeignKey(
-        "catalog.Product",
+    variant = models.ForeignKey(
+        "catalog.ProductVariant",
         on_delete=models.CASCADE,
         related_name="wishlist_items",
     )
@@ -81,14 +81,14 @@ class WishlistItem(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["wishlist", "product"],
-                name="unique_product_per_wishlist",
+                fields=["wishlist", "variant"],
+                name="unique_variant_per_wishlist",
             )
         ]
         ordering = ["-created_at"]
 
     def __str__(self):
-        return f"{self.product} in {self.wishlist}"
+        return f"{self.variant} in {self.wishlist}"
 
 
 class ProductReview(models.Model):
@@ -173,8 +173,6 @@ class Address(models.Model):
 
 def generate_order_number():
     return f"AF-{timezone.now():%Y%m%d}-" f"{uuid.uuid4().hex[:8].upper()}"
-
-
 
 
 def checkout_expiry():

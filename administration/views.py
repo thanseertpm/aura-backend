@@ -566,6 +566,18 @@ class AdminProductListCreateView(APIView):
 
         product_data.pop("main_image_id", None)
         product_data.pop("main_image_new_index", None)
+        uploaded_images = request.FILES.getlist("images")
+
+        if len(uploaded_images) < 2:
+            return api_error(
+                "A product must have at least 2 images.",
+                {
+                    "images": [
+                        "Upload at least 2 product images."
+                    ]
+                },
+                status.HTTP_400_BAD_REQUEST,
+            )
 
         serializer = AdminProductSerializer(
             data=product_data,
@@ -581,20 +593,20 @@ class AdminProductListCreateView(APIView):
         product = serializer.save()
 
         # Upload all new images in their original order.
-        uploaded_images = []
+        saved_images = []
 
-        for image_file in request.FILES.getlist("images"):
+        for image_file in uploaded_images:
             image = ProductMedia.objects.create(
                 product=product,
                 file=image_file,
             )
-            uploaded_images.append(image)
+            saved_images.append(image)
 
         # Save the selected main image.
         error = set_product_main_image(
             product=product,
             new_image_index=main_image_new_index,
-            uploaded_images=uploaded_images,
+            uploaded_images=saved_images,
         )
 
         if error:
@@ -649,6 +661,31 @@ class AdminProductDetailView(APIView):
         product_data.pop("main_image_id", None)
         product_data.pop("main_image_new_index", None)
 
+        uploaded_images = request.FILES.getlist("images")
+
+        # Count existing available images.
+        existing_image_count = (
+            product.images
+            .filter(is_available=True)
+            .exclude(file="")
+            .count()
+        )
+        total_image_count = existing_image_count + len(uploaded_images)
+
+        if total_image_count < 2:
+            remaining_required = 2 - total_image_count
+
+            return api_error(
+                "A product must have at least 2 images.",
+                {
+                    "images": [
+                        f"This product needs at least "
+                        f"{remaining_required} more image(s)."
+                    ]
+                },
+                status.HTTP_400_BAD_REQUEST,
+            )
+
         serializer = AdminProductSerializer(
             product,
             data=product_data,
@@ -665,14 +702,14 @@ class AdminProductDetailView(APIView):
         product = serializer.save()
 
         # Upload newly added images.
-        uploaded_images = []
+        saved_images = []
 
-        for image_file in request.FILES.getlist("images"):
+        for image_file in uploaded_images:
             image = ProductMedia.objects.create(
                 product=product,
                 file=image_file,
             )
-            uploaded_images.append(image)
+            saved_images.append(image)
 
         # Update the main image only when a selection was submitted.
         if main_image_id not in (None, "") or main_image_new_index not in (None, ""):
@@ -680,7 +717,7 @@ class AdminProductDetailView(APIView):
                 product=product,
                 image_id=main_image_id,
                 new_image_index=main_image_new_index,
-                uploaded_images=uploaded_images,
+                uploaded_images=saved_images,
             )
 
             if error:
@@ -707,10 +744,41 @@ class AdminProductDetailView(APIView):
 class AdminProductImageDeleteView(APIView):
     permission_classes = [IsAdminUser]
 
+    @transaction.atomic
     def delete(self, request, image_id):
-        image = get_object_or_404(ProductMedia, pk=image_id)
+        image = get_object_or_404(
+            ProductMedia.objects.select_related("product"),
+            pk=image_id,
+        )
+
+        product = image.product
+
+        # Count remaining available images after deletion.
+        remaining_images = (
+            product.images
+            .filter(is_available=True)
+            .exclude(file="")
+            .exclude(pk=image.pk)
+            .count()
+        )
+
+        if remaining_images < 2:
+            return api_error(
+                "A product must have at least 2 images.",
+                {
+                    "images": [
+                        "You cannot delete this image because "
+                        "the product must retain at least 2 images."
+                    ]
+                },
+                status.HTTP_400_BAD_REQUEST,
+            )
+
         image.delete()
-        return api_response("Product image deleted successfully.")
+
+        return api_response(
+            "Product image deleted successfully."
+        )
 
 
 # ---------------- VARIANTS ----------------

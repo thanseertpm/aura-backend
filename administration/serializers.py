@@ -79,11 +79,45 @@ class AdminUserSerializer(serializers.ModelSerializer):
 
 
 class AdminCategorySerializer(CategorySerializer):
-    pass
+    title = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        trim_whitespace=True,
+    )
+
+    def validate_title(self, value):
+        if len(value) < 3:
+            raise serializers.ValidationError(
+                "Category title must contain at least 3 characters."
+            )
+
+        if sum(char.isalpha() for char in value) < 3:
+            raise serializers.ValidationError(
+                "Category title must contain at least 3 alphabetic characters."
+            )
+
+        return value
 
 
 class AdminProductSerializer(ProductSerializer):
-    pass
+    title = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        trim_whitespace=True,
+    )
+
+    def validate_title(self, value):
+        if len(value) < 3:
+            raise serializers.ValidationError(
+                "Product title must contain at least 3 characters."
+            )
+
+        if sum(char.isalpha() for char in value) < 3:
+            raise serializers.ValidationError(
+                "Product title must contain at least 3 alphabetic characters."
+            )
+
+        return value
 
 
 class AdminProductVariantSerializer(ProductVariantSerializer):
@@ -103,6 +137,16 @@ class AdminProductVariantSerializer(ProductVariantSerializer):
             "stock",
             getattr(self.instance, "stock", None),
         )
+
+        # MRP cannot be negative.
+        if mrp is not None and mrp < 0:
+            raise serializers.ValidationError({"mrp": "MRP cannot be less than zero."})
+
+        # Selling price cannot be negative.
+        if price is not None and price < 0:
+            raise serializers.ValidationError(
+                {"price": "Selling price cannot be less than zero."}
+            )
 
         # Selling price cannot exceed MRP.
         if mrp is not None and price is not None and price > mrp:
@@ -532,28 +576,29 @@ class ShopSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         valid_days = [
-            "monday", "tuesday", "wednesday", "thursday",
-            "friday", "saturday", "sunday",
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
         ]
 
         instance = self.instance
 
-        visit_from = attrs.get(
-            "visit_from", getattr(instance, "visit_from", "monday")
-        )
-        visit_to = attrs.get(
-            "visit_to", getattr(instance, "visit_to", "saturday")
-        )
+        visit_from = attrs.get("visit_from", getattr(instance, "visit_from", "monday"))
+        visit_to = attrs.get("visit_to", getattr(instance, "visit_to", "saturday"))
 
         if visit_from not in valid_days:
-            raise serializers.ValidationError({
-                "visit_from": "Select a valid starting day."
-            })
+            raise serializers.ValidationError(
+                {"visit_from": "Select a valid starting day."}
+            )
 
         if visit_to not in valid_days:
-            raise serializers.ValidationError({
-                "visit_to": "Select a valid ending day."
-            })
+            raise serializers.ValidationError(
+                {"visit_to": "Select a valid ending day."}
+            )
 
         start_time = attrs.get(
             "visit_time_start", getattr(instance, "visit_time_start", None)
@@ -563,8 +608,8 @@ class ShopSerializer(serializers.ModelSerializer):
         )
 
         if start_time and end_time and start_time >= end_time:
-            raise serializers.ValidationError({
-                "visit_time_end": "End time must be later than start time."
-            })
+            raise serializers.ValidationError(
+                {"visit_time_end": "End time must be later than start time."}
+            )
 
         return attrs
