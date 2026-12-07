@@ -502,6 +502,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
             "return_admin_note",
             "returned_at",
             "return_deadline",
+            "refund_upi_id",
             # Available customer actions
             "can_cancel",
             "can_return",
