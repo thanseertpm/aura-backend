@@ -896,7 +896,7 @@ class MeView(APIView):
 # --------------------------------------------------
 # CHANGE PASSWORD
 # --------------------------------------------------
-
+@method_decorator(csrf_protect, name="dispatch")
 class ChangePasswordView(APIView):
 
     permission_classes = [IsAuthenticated]
@@ -940,7 +940,7 @@ class ChangePasswordView(APIView):
 # --------------------------------------------------
 # CHANGE USERNAME
 # --------------------------------------------------
-
+@method_decorator(csrf_protect, name="dispatch")
 class ChangeUsernameView(APIView):
 
     permission_classes = [IsAuthenticated]
