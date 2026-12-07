@@ -1347,134 +1347,112 @@ class CancelOrderItemView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, order_number, item_id):
-        try:
-            with transaction.atomic():
+        with transaction.atomic():
+            order = get_object_or_404(
+                Order.objects.select_for_update(),
+                order_number=order_number,
+                user=request.user,
+            )
 
-                # 1. Retrieve and lock the order.
-                order = get_object_or_404(
-                    Order.objects.select_for_update(),
-                    order_number=order_number,
-                    user=request.user,
+            item = get_object_or_404(
+                OrderItem.objects.select_for_update(),
+                pk=item_id,
+                order=order,
+            )
+
+            refund_upi_id = request.data.get("refund_upi_id", "")
+
+            if not isinstance(refund_upi_id, str):
+                return api_result(
+                    False,
+                    "Invalid UPI ID.",
+                    status_code=status.HTTP_400_BAD_REQUEST,
                 )
 
-                # 2. Retrieve and lock the order item.
-                item = get_object_or_404(
-                    OrderItem.objects.select_for_update().select_related("variant"),
-                    pk=item_id,
-                    order=order,
+            refund_upi_id = refund_upi_id.strip()
+
+            if order.payment_method == Order.PaymentMethod.PREPAID and not refund_upi_id:
+                return api_result(
+                    False,
+                    "UPI ID is required for prepaid order cancellation.",
+                    status_code=status.HTTP_400_BAD_REQUEST,
                 )
 
-                # 3. Validate refund UPI ID.
-                refund_upi_id = request.data.get("refund_upi_id", "")
-
-                if not isinstance(refund_upi_id, str):
-                    return api_result(
-                        False,
-                        "Invalid UPI ID.",
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                    )
-
-                refund_upi_id = refund_upi_id.strip()
-
-                if (
-                    order.payment_method == Order.PaymentMethod.PREPAID
-                    and not refund_upi_id
-                ):
-                    return api_result(
-                        False,
-                        "UPI ID is required for prepaid order cancellation.",
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                    )
-
-                # 4. Validate item cancellation status.
-                if item.status != OrderItem.Status.PLACED:
-                    return api_result(
-                        False,
-                        "Only placed products can be cancelled.",
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                    )
-
-                # 5. Restore product variant stock.
-                if item.variant_id:
-                    updated_stock = ProductVariant.objects.filter(
-                        pk=item.variant_id
-                    ).update(stock=F("stock") + item.quantity)
-
-                    if not updated_stock:
-                        raise ValueError(
-                            f"Product variant {item.variant_id} not found."
-                        )
-
-                # 6. Update order item cancellation details.
-                item.status = OrderItem.Status.CANCELLED
-                item.cancelled_at = timezone.now()
-                item.refund_upi_id = refund_upi_id
-
-                item.save(
-                    update_fields=[
-                        "status",
-                        "cancelled_at",
-                        "refund_upi_id",
-                    ]
+            # Only placed products can be cancelled.
+            if item.status != OrderItem.Status.PLACED:
+                return api_result(
+                    False,
+                    "Only placed products can be cancelled.",
+                    status_code=status.HTTP_400_BAD_REQUEST,
                 )
 
-                # 7. Get remaining active order items.
-                remaining_items = order.items.exclude(status=OrderItem.Status.CANCELLED)
-
-                # 8. Recalculate subtotal.
-                new_subtotal = sum(
-                    (product.line_total for product in remaining_items),
-                    Decimal("0.00"),
+            # Restore stock for the cancelled product.
+            if item.variant_id:
+                ProductVariant.objects.filter(pk=item.variant_id).update(
+                    stock=F("stock") + item.quantity
                 )
 
-                # 9. Recalculate shipping fee.
-                if not remaining_items.exists():
-                    new_shipping_fee = Decimal("0.00")
+            # Update product cancellation status.
+            item.status = OrderItem.Status.CANCELLED
+            item.cancelled_at = timezone.now()
+            item.refund_upi_id = refund_upi_id
 
-                elif new_subtotal > Decimal("999.00"):
-                    new_shipping_fee = Decimal("0.00")
+            item.save(
+                update_fields=[
+                    "status",
+                    "cancelled_at",
+                    "refund_upi_id",
+                ]
+            )
 
-                else:
-                    new_shipping_fee = Decimal("100.00")
+            # Get all products that have not been cancelled.
+            remaining_items = order.items.exclude(status=OrderItem.Status.CANCELLED)
 
-                # 10. Recalculate order total.
-                order.subtotal = new_subtotal
-                order.shipping_fee = new_shipping_fee
-                order.coupon_discount = Decimal("0.00")
-                order.total = new_subtotal + new_shipping_fee
+            # Recalculate subtotal.
+            new_subtotal = sum(
+                (product.line_total for product in remaining_items),
+                Decimal("0.00"),
+            )
 
-                order.save(
-                    update_fields=[
-                        "subtotal",
-                        "shipping_fee",
-                        "coupon_discount",
-                        "total",
-                    ]
-                )
+            # Recalculate shipping fee.
+            if not remaining_items.exists():
+                # All products are cancelled.
+                new_shipping_fee = Decimal("0.00")
 
-            # 11. Fetch updated order after transaction commits.
-            order = Order.objects.prefetch_related("items").get(pk=order.pk)
+            elif new_subtotal > Decimal("999.00"):
+                new_shipping_fee = Decimal("0.00")
 
-            # 12. Serialize updated order.
-            response_data = OrderSerializer(
+            else:
+                new_shipping_fee = Decimal("100.00")
+
+            # Remove the entire coupon discount.
+            order.subtotal = new_subtotal
+            order.shipping_fee = new_shipping_fee
+            order.coupon_discount = Decimal("0.00")
+
+            # Recalculate final order total.
+            order.total = new_subtotal + new_shipping_fee
+
+            order.save(
+                update_fields=[
+                    "subtotal",
+                    "shipping_fee",
+                    "coupon_discount",
+                    "total",
+                ]
+            )
+
+        # Fetch updated order details.
+        order = Order.objects.prefetch_related("items").get(pk=order.pk)
+
+        return api_result(
+            True,
+            "Product cancelled successfully.",
+            OrderSerializer(
                 order,
                 context={"request": request},
-            ).data
-
-            return api_result(
-                True,
-                "Product cancelled successfully.",
-                response_data,
-            )
-
-        except Exception:
-            logger.exception(
-                "Order item cancellation failed. " "Order: %s, Item: %s, User: %s",
-                order_number,
-                item_id,
-                request.user.id,
-            )
-            raise
+            ).data,
+        )
 
 
 class ReturnOrderItemView(APIView):
