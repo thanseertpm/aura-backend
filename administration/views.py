@@ -1679,6 +1679,7 @@ class AdminReturnRequestListView(APIView):
         return_statuses = [
             OrderItem.ReturnStatus.PENDING,
             OrderItem.ReturnStatus.APPROVED,
+            OrderItem.ReturnStatus.COMPLETED,
             OrderItem.ReturnStatus.REJECTED,
         ]
 
@@ -1691,7 +1692,11 @@ class AdminReturnRequestListView(APIView):
         if selected_status not in valid_statuses:
             return api_error(
                 "Invalid return status.",
-                {"return_status": ["Choose all, pending, approved or rejected."]},
+                {
+                    "return_status": [
+                        "Choose all, pending, approved, completed or rejected."
+                    ]
+                },
             )
 
         # Each result represents one OrderItem.
@@ -1767,7 +1772,6 @@ class AdminReturnRequestListView(APIView):
                 "status_counts": status_counts,
             },
         )
-
 
 
 class AdminReturnRequestManageView(APIView):
@@ -1853,6 +1857,7 @@ class AdminReturnRequestManageView(APIView):
                 variant.save(update_fields=["stock"])
 
             item.status = OrderItem.Status.RETURNED
+            item.return_status = OrderItem.ReturnStatus.COMPLETED
             item.returned_at = timezone.now()
 
             if admin_note:
@@ -1862,6 +1867,7 @@ class AdminReturnRequestManageView(APIView):
                 update_fields=[
                     "status",
                     "returned_at",
+                    "return_status",
                     "return_admin_note",
                 ]
             )
@@ -1880,6 +1886,8 @@ class AdminReturnRequestManageView(APIView):
                 context={"request": request},
             ).data,
         )
+
+
 # ---------------- BANNERS ----------------
 
 
@@ -2161,18 +2169,14 @@ class AdminRefundRequestListView(APIView):
     pagination_class = AdminPagination
 
     def get(self, request):
-        refund_items = (
-            OrderItem.objects
-            .filter(
-                status=OrderItem.Status.CANCELLED,
-                order__payment_method=Order.PaymentMethod.PREPAID,
-                order__payment_status=Order.PaymentStatus.PAID,
-            )
-            .select_related(
-                "order",
-                "order__user",
-                "variant",
-            )
+        refund_items = OrderItem.objects.filter(
+            status=OrderItem.Status.CANCELLED,
+            order__payment_method=Order.PaymentMethod.PREPAID,
+            order__payment_status=Order.PaymentStatus.PAID,
+        ).select_related(
+            "order",
+            "order__user",
+            "variant",
         )
 
         # Search.

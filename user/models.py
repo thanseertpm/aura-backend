@@ -486,6 +486,7 @@ class OrderItem(models.Model):
         NONE = "none", "No Return Request"
         PENDING = "pending", "Pending"
         APPROVED = "approved", "Approved"
+        COMPLETED = "completed", "Completed"
         REJECTED = "rejected", "Rejected"
 
     class Status(models.TextChoices):
